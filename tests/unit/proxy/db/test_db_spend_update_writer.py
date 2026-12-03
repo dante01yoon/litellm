@@ -6820,6 +6820,22 @@ def test_a_boundary_too_late_to_express_in_utc_names_no_period_for_that_entity()
     assert set(periods) == {"user", "team_id"}
 
 
+@pytest.mark.parametrize(
+    "closed, recorded",
+    [
+        (datetime(9999, 12, 31, 23, 59, 59, 999499), "9999-12-31T23:59:59.999"),
+        (datetime(9999, 12, 31, 23, 59, 59, 999500), None),
+    ],
+    ids=["rounds down inside year 9999", "would round past the last representable millisecond"],
+)
+def test_a_reset_boundary_postgres_would_round_past_year_9999_writes_no_reset_record(
+    closed: datetime, recorded: str | None
+) -> None:
+    record: Final = budget_reset_record("key_list_transactions", "key", closed, _RESET_SECRET)
+
+    assert (None if record is None else json.loads(record)["closed"]) == recorded
+
+
 @pytest.fixture
 def host_timezone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     monkeypatch.setenv("TZ", request.param)
@@ -6925,6 +6941,13 @@ _PERIOD_ONE_REVERSALS: Final = {
             _PERIOD_TWO + timedelta(seconds=1), True, _RESET_SECRET, set(), id="global rollover carries closed spend"
         ),
         pytest.param(_PERIOD_TWO + timedelta(seconds=1), False, None, set(), id="no salt key to check a reset record"),
+        pytest.param(
+            datetime.min.replace(tzinfo=timezone(timedelta(hours=14))),
+            False,
+            _RESET_SECRET,
+            set(),
+            id="a wall clock with no UTC reading takes nothing back",
+        ),
     ],
 )
 async def test_closed_period_spend_is_taken_back_from_the_resettable_counter_after_the_full_increment(
