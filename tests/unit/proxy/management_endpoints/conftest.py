@@ -28,7 +28,7 @@ class _MockedTransactions:
         self._client = client
 
     @asynccontextmanager
-    async def tx(self) -> AsyncIterator[_MockedDbTransaction]:
+    async def reset_record_tx(self) -> AsyncIterator[_MockedDbTransaction]:
         yield _MockedDbTransaction(getattr(self._client, "db"))
 
 

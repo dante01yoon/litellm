@@ -636,7 +636,8 @@ async def test_a_late_charge_is_taken_back_only_after_a_signed_reset_closed_its_
                     _key_reset(keys["mismatch"], 99.0, _EARLIER),
                 )
             )
-            with pytest.raises(RuntimeError):
+
+            async def reset_then_fail_before_commit() -> None:
                 async with spend_reset_unit_of_work(client.db.batch_) as uow:
                     uow.keys.queue_spend_reset(
                         token=keys["rolled_back"],
@@ -646,6 +647,9 @@ async def test_a_late_charge_is_taken_back_only_after_a_signed_reset_closed_its_
                         reset_record=_reset_record("key_list_transactions", keys["rolled_back"], _CLOSED),
                     )
                     raise RuntimeError("the reset batch fails before it commits")
+
+            with pytest.raises(RuntimeError):
+                await reset_then_fail_before_commit()
             await _flush_late_charges(client, keys=tuple(keys.values()))
 
         spend: Final = {

@@ -2,7 +2,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeAlias, TypeVar
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -216,7 +216,7 @@ _Written = TypeVar("_Written")
 
 
 class TransactionSource(Protocol):
-    def tx(self) -> AbstractAsyncContextManager[object]: ...
+    def reset_record_tx(self) -> AbstractAsyncContextManager[ResetRecordTransaction]: ...
 
 
 async def write_preserving_reset_record(
@@ -227,11 +227,8 @@ async def write_preserving_reset_record(
     write: Callable[[ResetRecordTransaction, Mapping[str, object]], Awaitable[_Written]],
 ) -> _Written:
     """Write a key, user, or team metadata replacement in one transaction that keeps the row's reset record."""
-    async with prisma_client.tx() as transaction:
-        typed: Final = cast(  # cast-ok: Prisma's transaction implements raw queries and these table actions
-            "ResetRecordTransaction", transaction
-        )
-        return await write(typed, await preserve_reset_record(typed, table, row_id, data))
+    async with prisma_client.reset_record_tx() as transaction:
+        return await write(transaction, await preserve_reset_record(transaction, table, row_id, data))
 
 
 if TYPE_CHECKING:

@@ -6742,6 +6742,14 @@ class PrismaClient:
             "TransactionManager", self.db.tx(max_wait=max_wait, timeout=timeout)
         )
 
+    def reset_record_tx(
+        self,
+    ) -> "contextlib.AbstractAsyncContextManager[budget_limits_repository.ResetRecordTransaction]":
+        """A writer transaction typed for the budget reset record helper."""
+        return cast(  # cast-ok: Prisma's transaction implements raw queries and these table actions
+            "contextlib.AbstractAsyncContextManager[budget_limits_repository.ResetRecordTransaction]", self.tx()
+        )
+
     def get_request_status(self, payload: dict | SpendLogsPayload) -> Literal["success", "failure"]:
         """
         Determine if a request was successful or failed based on payload metadata.

@@ -355,8 +355,10 @@ def queue_period_reversals(
     secret: str | None,
 ) -> None:
     """Runs after the batch's increments, so each reversal only takes back spend this batch just added."""
+    if rollover_enabled or not secret or not charges:
+        return
     current: Final = canonical_period_end(now)
-    if rollover_enabled or current is None or not secret or not charges:
+    if current is None:
         return
     for charge, boundary in _closed_charges(consistent_charges(charges, field, totals), current):
         batcher.execute_raw(
