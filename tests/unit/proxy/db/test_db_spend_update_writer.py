@@ -6829,14 +6829,29 @@ def host_timezone(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatc
     time.tzset()
 
 
+_ALL_ENTITIES: Final = {"api_key", "user", "team_id"}
+
+
 @pytest.mark.parametrize(
-    "host_timezone, named",
-    [("UTC", {"api_key", "user", "team_id"}), ("<+14>-14", set())],
+    "host_timezone, completed, named",
+    [
+        ("UTC", _JUST_BEFORE.replace(tzinfo=None), _ALL_ENTITIES),
+        ("<+14>-14", _JUST_BEFORE.replace(tzinfo=None), _ALL_ENTITIES),
+        ("<-14>+14", _JUST_BEFORE.replace(tzinfo=None), set()),
+        ("<+14>-14", datetime.min + timedelta(hours=1), set()),
+    ],
     indirect=["host_timezone"],
-    ids=["readable in local time", "local reading falls before the first representable time"],
+    ids=[
+        "both readings fall before the boundary",
+        "the later, UTC reading falls before the boundary",
+        "the later, local reading falls after the boundary",
+        "no representable UTC reading of the local time",
+    ],
 )
-def test_a_naive_completion_without_a_local_time_reading_names_no_period(host_timezone: str, named: set[str]) -> None:
-    periods: Final = completed_periods(_AUTH_PERIODS, datetime.min + timedelta(hours=1), rollover_enabled=False)
+def test_a_naive_completion_is_named_by_its_later_reading_and_never_when_it_cannot_be_read(
+    host_timezone: str, completed: datetime, named: set[str]
+) -> None:
+    periods: Final = completed_periods(_AUTH_PERIODS, completed, rollover_enabled=False)
 
     assert set(periods) == named
 
