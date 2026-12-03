@@ -32,9 +32,9 @@ config rows, and the SSO config table.
 import json
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, Literal, Protocol, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from litellm._logging import verbose_proxy_logger
 from litellm.proxy.db.create_views import SupportsRawQueries
@@ -336,23 +336,12 @@ async def _migrate_sso_config(prisma_client: object, dry_run: bool) -> LocationR
     return report
 
 
-class _CallbackMetadataTable(Protocol):
-    async def update(self, *, where: Mapping[str, str], data: Mapping[str, object]) -> object: ...
-
-
 async def _write_migrated_callback_metadata(
-    prisma_client: object,
-    table: _CallbackMetadataTable,
+    prisma_client: "PrismaClient",
     table_name: Literal["team", "verification_token"],
     row_id: str,
     metadata: str,
 ) -> None:
-    from litellm.proxy.utils import PrismaClient
-
-    if not isinstance(prisma_client, PrismaClient):
-        pk: Final = "team_id" if table_name == "team" else "token"
-        await table.update(where={pk: row_id}, data={"metadata": metadata})
-        return
     if table_name == "team":
         await budget_limits_repository.write_preserving_reset_record(
             prisma_client,
@@ -388,6 +377,7 @@ async def _migrate_callback_vars_table(
         decrypt_callback_vars,
         encrypt_callback_vars,
     )
+    from litellm.proxy.utils import PrismaClient
 
     report: Final = LocationReport(location=f"{table_name}.callback_vars")
 
@@ -445,8 +435,14 @@ async def _migrate_callback_vars_table(
             report.undecryptable += row_legacy
             continue
         report.migrated += row_legacy
-        await _write_migrated_callback_metadata(
-            prisma_client, table, table_name, str(getattr(row, pk)), json.dumps(re_encrypted)
+        if isinstance(prisma_client, PrismaClient) and isinstance(row, BaseModel):
+            await _write_migrated_callback_metadata(
+                prisma_client, table_name, str(getattr(row, pk)), json.dumps(re_encrypted)
+            )
+            continue
+        await table.update(
+            where={pk: getattr(row, pk)},
+            data={"metadata": json.dumps(re_encrypted)},
         )
 
     return report

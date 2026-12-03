@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import partial, reduce
 from itertools import chain, groupby
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, overload
+from typing import TYPE_CHECKING, Annotated, Final, NamedTuple, NoReturn, Protocol, TypeAlias, TypeVar, overload
 
 from fastapi import (
     APIRouter,
@@ -268,7 +268,9 @@ class UserProvisionerHelpers:
             lambda tx, preserved: tx.litellm_usertable.update(where={"user_id": existing_user.user_id}, data=preserved),
         )
 
-        return await ScimTransformations.transform_litellm_user_to_scim_user(updated_user)
+        return await ScimTransformations.transform_litellm_user_to_scim_user(
+            _written_user(updated_user, existing_user.user_id)
+        )
 
 
 class ScimUserData(TypedDict):
@@ -328,6 +330,15 @@ async def _check_user_exists(user_id: str) -> LiteLLM_UserTable:
     if not user:
         raise HTTPException(status_code=404, detail={"error": f"User not found with ID: {user_id}"})
 
+    return user
+
+
+_WrittenUser = TypeVar("_WrittenUser")
+
+
+def _written_user(user: _WrittenUser | None, user_id: str) -> _WrittenUser:
+    if user is None:
+        raise HTTPException(status_code=404, detail={"error": f"User not found with ID: {user_id}"})
     return user
 
 
@@ -2052,7 +2063,9 @@ async def update_user(
                 await _set_user_keys_blocked(user_id=user_id, blocked=not new_active)
 
         # Convert back to SCIM format
-        scim_user: Final = await ScimTransformations.transform_litellm_user_to_scim_user(updated_user)
+        scim_user: Final = await ScimTransformations.transform_litellm_user_to_scim_user(
+            _written_user(updated_user, user_id)
+        )
 
         return scim_user
 
@@ -2904,7 +2917,9 @@ async def patch_user(
         if new_active is not None and new_active != (True if prev_active is None else prev_active):
             await _set_user_keys_blocked(user_id=user_id, blocked=not new_active)
 
-        scim_user: Final = await ScimTransformations.transform_litellm_user_to_scim_user(updated_user)
+        scim_user: Final = await ScimTransformations.transform_litellm_user_to_scim_user(
+            _written_user(updated_user, user_id)
+        )
 
         return scim_user
 
