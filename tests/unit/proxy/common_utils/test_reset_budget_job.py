@@ -6470,16 +6470,24 @@ _CLOSED_BOUNDARY: Final = datetime(2030, 1, 1, tzinfo=timezone.utc)
 
 
 @pytest.mark.parametrize(
-    "rollover, secret, spend_decrement, recorded",
+    "rollover, secret, spend_decrement, closed, recorded",
     [
-        pytest.param(False, "salt", 5.0, True, id="plain reset with spend"),
-        pytest.param(False, "salt", 0.0, True, id="plain reset of a period whose spend is still buffered"),
-        pytest.param(True, "salt", 5.0, False, id="rollover reset clears the record"),
-        pytest.param(False, None, 5.0, False, id="no salt key to sign with"),
+        pytest.param(False, "salt", 5.0, _CLOSED_BOUNDARY, True, id="plain reset with spend"),
+        pytest.param(
+            False, "salt", 0.0, _CLOSED_BOUNDARY, True, id="plain reset of a period whose spend is still buffered"
+        ),
+        pytest.param(True, "salt", 5.0, _CLOSED_BOUNDARY, False, id="rollover reset clears the record"),
+        pytest.param(False, None, 5.0, _CLOSED_BOUNDARY, False, id="no salt key to sign with"),
+        pytest.param(False, "salt", 5.0, None, False, id="no closed boundary to sign"),
     ],
 )
 def test_a_key_reset_records_the_boundary_it_closed_only_when_it_carries_nothing_over(
-    monkeypatch: pytest.MonkeyPatch, rollover: bool, secret: str | None, spend_decrement: float, recorded: bool
+    monkeypatch: pytest.MonkeyPatch,
+    rollover: bool,
+    secret: str | None,
+    spend_decrement: float,
+    closed: datetime | None,
+    recorded: bool,
 ) -> None:
     monkeypatch.setattr(litellm, "budget_rollover", rollover)
     batch: Final = _RecordingResetBatch()
@@ -6493,7 +6501,7 @@ def test_a_key_reset_records_the_boundary_it_closed_only_when_it_carries_nothing
                 _RowReset(
                     row=LiteLLM_VerificationToken(token="tok", budget_reset_at=_CLOSED_BOUNDARY + timedelta(days=30)),
                     spend_decrement=spend_decrement,
-                    expected_reset_at=_CLOSED_BOUNDARY,
+                    expected_reset_at=closed,
                 )
             ]
         )
@@ -6501,7 +6509,5 @@ def test_a_key_reset_records_the_boundary_it_closed_only_when_it_carries_nothing
 
     ((query, args),) = batch.raw
     assert query.startswith('UPDATE "LiteLLM_VerificationToken"')
-    assert args[-1] == (
-        budget_reset_record("key_list_transactions", "tok", _CLOSED_BOUNDARY, secret) if recorded else None
-    )
+    assert args[-1] == (budget_reset_record("key_list_transactions", "tok", closed, secret) if recorded else None)
     assert batch.litellm_verificationtoken.update_many.call_count == 0

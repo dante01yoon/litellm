@@ -6825,11 +6825,20 @@ def test_a_boundary_too_late_to_express_in_utc_names_no_period_for_that_entity()
     [
         (datetime(9999, 12, 31, 23, 59, 59, 999499), "9999-12-31T23:59:59.999"),
         (datetime(9999, 12, 31, 23, 59, 59, 999500), None),
+        (None, None),
+        ("not a timestamp", None),
+        (datetime.min.replace(tzinfo=timezone(timedelta(hours=14))), None),
     ],
-    ids=["rounds down inside year 9999", "would round past the last representable millisecond"],
+    ids=[
+        "rounds down inside year 9999",
+        "would round past the last representable millisecond",
+        "no closed boundary",
+        "an unparseable closed boundary",
+        "a closed boundary with no UTC reading",
+    ],
 )
-def test_a_reset_boundary_postgres_would_round_past_year_9999_writes_no_reset_record(
-    closed: datetime, recorded: str | None
+def test_a_reset_boundary_that_cannot_be_read_or_rounded_writes_no_reset_record(
+    closed: object, recorded: str | None
 ) -> None:
     record: Final = budget_reset_record("key_list_transactions", "key", closed, _RESET_SECRET)
 
