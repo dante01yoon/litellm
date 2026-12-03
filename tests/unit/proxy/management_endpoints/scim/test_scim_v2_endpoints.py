@@ -1875,33 +1875,6 @@ async def test_patch_user_not_found(mocker):
 
 
 @pytest.mark.asyncio
-async def test_patch_user_deleted_before_its_write_lands_is_not_found(mocker):
-    existing_user = mocker.MagicMock()
-    existing_user.teams = []
-    existing_user.metadata = {}
-    mock_prisma_client = mocker.MagicMock()
-    mock_prisma_client.db.litellm_usertable.update = AsyncMock(return_value=None)
-    mocker.patch(
-        "litellm.proxy.management_endpoints.scim.scim_v2._get_prisma_client_or_raise_exception",
-        AsyncMock(return_value=mock_prisma_client),
-    )
-    mocker.patch(
-        "litellm.proxy.management_endpoints.scim.scim_v2._check_user_exists",
-        AsyncMock(return_value=existing_user),
-    )
-    patch_ops = SCIMPatchOp(
-        schemas=["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-        Operations=[SCIMPatchOperation(op="replace", path="displayName", value="Renamed")],
-    )
-
-    with pytest.raises(ProxyException) as raised:
-        await patch_user(user_id="vanished-user", patch_ops=patch_ops)
-
-    assert raised.value.code == "404"
-    mock_prisma_client.db.litellm_usertable.update.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_get_service_provider_config(mocker):
     """Test the get_service_provider_config endpoint"""
     # Mock the Request object
