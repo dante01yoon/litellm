@@ -2187,6 +2187,49 @@ async def test_get_team_db_check_does_not_call_new_team_if_exists(mock_new_team,
     mock_new_team.assert_not_called()
 
 
+def _lost_team_insert_race() -> ProxyException:
+    return ProxyException(
+        message="Unique constraint failed on the fields: (`team_id`)",
+        type=ProxyErrorTypes.internal_server_error,
+        param=None,
+        code=500,
+    )
+
+
+@pytest.mark.asyncio
+@patch("litellm.proxy.management_endpoints.team_endpoints.new_team", new_callable=AsyncMock)
+async def test_get_team_db_check_returns_the_concurrent_winner_when_team_upsert_loses_the_insert_race(
+    mock_new_team: AsyncMock, monkeypatch: pytest.MonkeyPatch
+):
+    mock_new_team.side_effect = _lost_team_insert_race()
+    _install_store(
+        monkeypatch,
+        RustTeamRepository,
+        reader=AsyncMock(return_value=None),
+        writer=AsyncMock(return_value=_team_json(team_id="new-jwt-team", max_budget=12.5)),
+    )
+
+    team: Final = await _get_team_db_check(team_id="new-jwt-team", prisma_client=MagicMock(), team_id_upsert=True)
+
+    assert team is not None
+    assert (team.team_id, team.max_budget) == ("new-jwt-team", 12.5)
+
+
+@pytest.mark.asyncio
+@patch("litellm.proxy.management_endpoints.team_endpoints.new_team", new_callable=AsyncMock)
+async def test_get_team_db_check_raises_the_create_failure_when_no_team_row_exists_after_it(
+    mock_new_team: AsyncMock, monkeypatch: pytest.MonkeyPatch
+):
+    failure: Final = _lost_team_insert_race()
+    mock_new_team.side_effect = failure
+    _install_store(monkeypatch, RustTeamRepository, reader=AsyncMock(return_value=None))
+
+    with pytest.raises(ProxyException) as raised:
+        await _get_team_db_check(team_id="new-jwt-team", prisma_client=MagicMock(), team_id_upsert=True)
+
+    assert raised.value is failure
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("use_writer", [False, True], ids=["reader", "writer"])
 async def test_a_team_read_that_loses_its_connection_is_retried_once_on_the_same_database(
