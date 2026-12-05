@@ -486,3 +486,59 @@ def test_embedding_nvidia_nim_sends_extra_body_fields_without_an_extra_body_key(
     request_body: Final = transport.request_bodies[0]
     assert "extra_body" not in request_body
     assert (request_body["input_type"], request_body["truncate"]) == ("query", "END")
+
+
+def test_completion_nvidia_nim_replays_reasoning_without_thinking_blocks():
+    """NVIDIA answers 422 when a replayed assistant turn carries thinking_blocks, and
+    accepts the same turn with only reasoning_content (#56500)."""
+    from openai import OpenAI
+    from openai.types.chat import ChatCompletion
+    from openai.types.chat.chat_completion import Choice
+    from openai.types.chat.chat_completion_message import ChatCompletionMessage
+
+    transport: Final = CapturingTransport(
+        ChatCompletion(
+            id="chatcmpl-nim",
+            object="chat.completion",
+            created=1,
+            model="thinkingmachines/inkling-2-small",
+            choices=[
+                Choice(
+                    index=0,
+                    finish_reason="stop",
+                    message=ChatCompletionMessage(role="assistant", content="Taipei is 22C and cloudy."),
+                )
+            ],
+        )
+    )
+    client: Final = OpenAI(api_key="fake-api-key", http_client=httpx.Client(transport=transport))
+    tool_call: Final = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "Taipei"}'},
+    }
+
+    completion(
+        model="nvidia_nim/thinkingmachines/inkling-2-small",
+        messages=[
+            {"role": "user", "content": "Check weather in Taipei using celsius."},
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "I need the weather tool.",
+                "thinking_blocks": [{"type": "thinking", "thinking": "I need the weather tool.", "signature": ""}],
+                "tool_calls": [tool_call],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": '{"temp_c": 22}'},
+        ],
+        client=client,
+    )
+
+    (request_body,) = transport.request_bodies
+    messages: Final = request_body["messages"]
+    assert isinstance(messages, list)
+    assert messages[1] == {
+        "role": "assistant",
+        "reasoning_content": "I need the weather tool.",
+        "tool_calls": [tool_call],
+    }

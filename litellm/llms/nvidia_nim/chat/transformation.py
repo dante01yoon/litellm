@@ -8,14 +8,15 @@ This file only contains param mapping logic
 API calling is done using the OpenAI SDK with an api_base
 """
 
-from collections.abc import Collection, Mapping
-from typing import Final, cast  # noqa: TID251  # litellm.model_cost is an untyped module global
+from collections.abc import Collection, Coroutine, Mapping
+from typing import Final, Literal, cast, overload  # noqa: TID251  # litellm.model_cost is an untyped module global
 
 import litellm
 from litellm.exceptions import UnsupportedParamsError
 from litellm.litellm_core_utils.core_helpers import as_str_mapping, drops_unsupported_params
 from litellm.llms.openai.chat.gpt_transformation import OpenAIGPTConfig
 from litellm.llms.openai_like.dynamic_config import MapsAllowedOpenAIParams
+from litellm.types.llms.openai import AllMessageValues
 
 
 def _serves_logprobs(model: str) -> bool:
@@ -32,6 +33,14 @@ def _malformed_logprobs_params(non_default_params: Mapping[str, object]) -> froz
         param
         for param, malformed in (("logprobs", non_boolean_logprobs), ("top_logprobs", top_logprobs_without_logprobs))
         if malformed
+    )
+
+
+def _without_thinking_blocks(message: AllMessageValues) -> AllMessageValues:
+    if message["role"] != "assistant" or "thinking_blocks" not in message:
+        return message
+    return cast(  # cast-ok: only the thinking_blocks key NVIDIA rejects is removed
+        AllMessageValues, {key: value for key, value in message.items() if key != "thinking_blocks"}
     )
 
 
@@ -157,3 +166,35 @@ class NvidiaNimConfig(OpenAIGPTConfig, MapsAllowedOpenAIParams):
             elif param in supported_openai_params and param not in malformed_params:
                 optional_params[param] = value
         return optional_params
+
+    @overload
+    def _transform_messages(
+        self,
+        messages: list[AllMessageValues],  # mutable-ok: mirrors override contract
+        model: str,
+        is_async: Literal[True],
+    ) -> Coroutine[object, object, list[AllMessageValues]]: ...  # mutable-ok: mirrors override contract
+
+    @overload
+    def _transform_messages(
+        self,
+        messages: list[AllMessageValues],  # mutable-ok: mirrors override contract
+        model: str,
+        is_async: Literal[False] = False,
+    ) -> list[AllMessageValues]: ...  # mutable-ok: mirrors override contract
+
+    def _transform_messages(
+        self,
+        messages: list[AllMessageValues],  # mutable-ok: mirrors override contract
+        model: str,
+        is_async: bool = False,
+    ) -> (
+        list[AllMessageValues]  # mutable-ok: mirrors override contract
+        | Coroutine[object, object, list[AllMessageValues]]
+    ):
+        """NVIDIA rejects a replayed assistant turn that carries thinking_blocks with a 422,
+        and takes the same reasoning as reasoning_content."""
+        nim_messages: Final = [_without_thinking_blocks(message) for message in messages]
+        if is_async:
+            return super()._transform_messages(nim_messages, model, is_async=True)
+        return super()._transform_messages(nim_messages, model, is_async=False)
