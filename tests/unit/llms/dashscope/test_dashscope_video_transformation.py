@@ -713,6 +713,33 @@ def test_a_key_scoped_to_the_requested_alias_or_wildcard_name_can_poll_its_video
     assert [call.request.headers["authorization"] for call in task_get.calls] == [f"Bearer {api_key}"]
 
 
+@respx.mock
+def test_only_the_task_submission_asks_dashscope_for_an_async_call():
+    """DashScope rejects a task poll that carries X-DashScope-Async with AccessDenied
+    ("current user api does not support asynchronous calls"), so only the submission may send it."""
+    async_flags: Final[dict[str, list[list[str]]]] = {"submit": [], "task_get": []}
+
+    def submit(request: httpx.Request) -> httpx.Response:
+        async_flags["submit"].append(request.headers.get_list("x-dashscope-async"))
+        return httpx.Response(200, json={"output": {"task_id": TASK_ID, "task_status": "PENDING"}})
+
+    def task_get(request: httpx.Request) -> httpx.Response:
+        async_flags["task_get"].append(request.headers.get_list("x-dashscope-async"))
+        return httpx.Response(200, json=_succeeded_task_payload())
+
+    respx.post(SYNTHESIS_URL).mock(side_effect=submit)
+    respx.get(f"{API_BASE}/api/v1/tasks/{TASK_ID}").mock(side_effect=task_get)
+    respx.get(OSS_URL).mock(return_value=httpx.Response(200, content=VIDEO_BYTES))
+
+    created = litellm.video_generation(
+        model="dashscope/wan3.0-video", prompt="a cat on a roof", api_key="sk-test", api_base=API_BASE
+    )
+    litellm.video_status(video_id=created.id, api_key="sk-test", api_base=API_BASE)
+    video_content(video_id=created.id, api_key="sk-test", api_base=API_BASE)
+
+    assert async_flags == {"submit": [["enable"]], "task_get": [[], []]}
+
+
 class TestDashScopeVideoStatus:
     SUCCEEDED = {
         "request_id": "78c9b768",
@@ -1075,14 +1102,14 @@ class TestDashScopeVideoContentDownload:
 
 
 class TestDashScopeVideoEnvironment:
-    def test_async_header_is_always_sent(self):
-        """DashScope rejects video-synthesis calls without X-DashScope-Async,
-        with 'current user api does not support synchronous calls'."""
+    def test_shared_headers_leave_the_async_flag_to_the_task_submission(self):
+        """The environment headers go on every DashScope video call, including task polls,
+        which DashScope rejects when they carry X-DashScope-Async."""
         headers = DashScopeVideoConfig().validate_environment(
             headers={}, model="wan3.0-video", api_key="sk-test", litellm_params=GenericLiteLLMParams()
         )
 
-        assert headers["X-DashScope-Async"] == "enable"
+        assert "X-DashScope-Async" not in headers
         assert headers["Authorization"] == "Bearer sk-test"
 
     def test_api_key_from_litellm_params(self):

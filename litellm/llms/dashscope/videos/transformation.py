@@ -631,7 +631,6 @@ class DashScopeVideoConfig(BaseVideoConfig):
         auth_headers: Final[dict[str, str]] = {  # mutable-ok: httpx request headers are a mutable dict
             "Authorization": f"Bearer {resolved_api_key}",
             "Content-Type": "application/json",
-            "X-DashScope-Async": "enable",
         }
         headers.update(auth_headers)
         return headers
@@ -721,6 +720,7 @@ class DashScopeVideoConfig(BaseVideoConfig):
         if parameters:
             request_data["parameters"] = parameters
 
+        headers["X-DashScope-Async"] = "enable"  # rebind-ok: the handler sends this same dict with the create request
         return request_data, (), join_api_base(api_base, DASHSCOPE_VIDEO_SYNTHESIS_PATH)
 
     @staticmethod
