@@ -126,6 +126,11 @@ class OVHCloudAudioTranscriptionConfig(BaseAudioTranscriptionConfig):
             if value is not None:
                 form_fields[key] = value
 
+        # OVHcloud-only form field: https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-audio-models
+        diarize: Final = optional_params.get("diarize")
+        if diarize is not None:
+            form_fields["diarize"] = str(diarize).lower()
+
         files: Final = {
             "file": (
                 processed_audio.filename,

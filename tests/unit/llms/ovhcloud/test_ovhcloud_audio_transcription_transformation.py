@@ -1,11 +1,16 @@
+import re
+from typing import Final
+
 import httpx
 import pytest
-from pydantic import ValidationError
+import respx
+from pydantic import TypeAdapter, ValidationError
+
+import litellm
 
 from litellm.llms.ovhcloud.audio_transcription.transformation import OVHCloudAudioTranscriptionConfig
 from litellm.llms.ovhcloud.utils import OVHCloudException
 from litellm.types.utils import TranscriptionResponse
-
 
 
 class TestOVHCloudDurationFieldMigration:
@@ -49,7 +54,6 @@ class TestOVHCloudDurationFieldMigration:
         assert result.text == "Hello world"
         assert result._hidden_params["duration"] == 2.71
 
-
     def test_seconds_zero_mapped_to_duration(self):
         """seconds=0.0 must not be treated as falsy and lost."""
         from litellm.llms.ovhcloud.audio_transcription.transformation import (
@@ -61,7 +65,7 @@ class TestOVHCloudDurationFieldMigration:
         mock_response = MagicMock()
         mock_response.json.return_value = {"text": "silence", "seconds": 0.0}
         result = config.transform_audio_transcription_response(mock_response)
-        assert result._hidden_params["duration"] == 0.0        
+        assert result._hidden_params["duration"] == 0.0
 
 
 def _transform(payload: object) -> TranscriptionResponse:
@@ -108,3 +112,30 @@ def test_transform_audio_transcription_response_keeps_a_non_json_body_out_of_the
         OVHCloudAudioTranscriptionConfig().transform_audio_transcription_response(raw_response)
 
     assert "spoken secret" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize(("diarize", "sent_value"), [(True, "true"), (False, "false")])
+@pytest.mark.respx()
+def test_transcription_sends_the_documented_diarize_field(
+    respx_mock: respx.MockRouter, diarize: bool, sent_value: str
+) -> None:
+    route: Final = respx_mock.post("https://oai.endpoints.kepler.ai.cloud.ovh.net/v1/audio/transcriptions").mock(
+        return_value=httpx.Response(200, json={"text": "hi"})
+    )
+
+    _ = litellm.transcription(  # pyright: ignore[reportUnknownMemberType]  # transcription() takes untyped **kwargs
+        model="ovhcloud/whisper-large-v3",
+        file=("call.wav", b"RIFF0000WAVE", "audio/wav"),
+        api_key="test-key",
+        diarize=diarize,
+    )
+
+    sent: Final = [
+        (name.decode(), value.decode())
+        for name, value in TypeAdapter(list[tuple[bytes, bytes]]).validate_python(
+            re.findall(rb'name="([^"]+)"\r\n(?:[^\r\n]+\r\n)*\r\n(.*?)\r\n--', route.calls.last.request.content, re.S)
+        )
+    ]
+    # diarize is a documented form field:
+    # https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-audio-models (checked 2026-12-06)
+    assert ("diarize", sent_value) in sent
